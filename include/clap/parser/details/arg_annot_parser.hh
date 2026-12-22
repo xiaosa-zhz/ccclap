@@ -26,9 +26,11 @@ namespace argument_annotation_parsers {
 // Fallback parser that does nothing, used for annotations without specific parser.
 struct noop_parser {
     consteval void do_parse(...) const noexcept {}
+    consteval void do_pre_parsing(std::meta::info, const parsing_environment&) noexcept {}
+    consteval void do_post_parsing(std::meta::info, const parsing_environment&) noexcept {}
 };
 
-struct arg_name_parser {
+struct arg_id_parser {
     consteval void do_parse(annotations::long_arg_annot annot, std::meta::info member, const parsing_environment& env) {
         if (annot.from_member_name()) {
             // generete long name from member name
@@ -101,24 +103,31 @@ struct arg_name_parser {
         do_parse(annot.short_arg, member, env);
     }
 
-    std::vector<annotations::short_arg_annot> short_args;
-    std::vector<annotations::long_arg_annot> long_args;
-private:
-    std::flat_map<char, annotations::short_arg_annot> short_exists;
-    std::flat_map<std::string_view, annotations::long_arg_annot> long_exists;
-};
-
-struct positional_parser {
     consteval void do_parse(annotations::positional_annot annot, std::meta::info member, const parsing_environment&) {
-        if (positional.has_value()) {
+        if (positional.has_value() && positional->pos != annot.pos) {
             throw std::meta::exception(
-                std::format("multiple positional annotations for member '{}'", identifier_of(member)),
+                std::format("multiple positional annotations with different config for member '{}'", identifier_of(member)),
                 member);
         }
         positional = annot;
     }
 
+    consteval void do_pre_parsing(std::meta::info, const parsing_environment&) noexcept {}
+
+    consteval void do_post_parsing(std::meta::info member, const parsing_environment&) {
+        if (positional.has_value() && (!short_args.empty() || !long_args.empty())) {
+            throw std::meta::exception(
+                "argument cannot be both positional and named",
+                member);
+        }
+    }
+
     std::optional<annotations::positional_annot> positional;
+    std::vector<annotations::short_arg_annot> short_args;
+    std::vector<annotations::long_arg_annot> long_args;
+private:
+    std::flat_map<char, annotations::short_arg_annot> short_exists;
+    std::flat_map<std::string_view, annotations::long_arg_annot> long_exists;
 };
 
 // struct arg_count_parser {
@@ -133,6 +142,9 @@ struct arg_action_parser {
     consteval void do_parse(annotations::arg_count_annot annot, std::meta::info member, const parsing_environment&) {
         // TODO
     }
+
+    consteval void do_pre_parsing(std::meta::info, const parsing_environment&) noexcept {}
+    consteval void do_post_parsing(std::meta::info, const parsing_environment&) noexcept {}
 
     std::meta::info action;
 };
@@ -166,6 +178,9 @@ struct env_default_parser {
         }
     }
 
+    consteval void do_pre_parsing(std::meta::info, const parsing_environment&) noexcept {}
+    consteval void do_post_parsing(std::meta::info, const parsing_environment&) noexcept {}
+
     std::vector<annotations::env_default_annot> env_defaults;
 private:
     std::flat_set<std::string_view> env_exists;
@@ -183,6 +198,9 @@ struct help_parser {
         }
     }
 
+    consteval void do_pre_parsing(std::meta::info, const parsing_environment&) noexcept {}
+    consteval void do_post_parsing(std::meta::info, const parsing_environment&) noexcept {}
+
     const char* help_text = annotations::help_annot::default_help;
 };
 
@@ -197,6 +215,11 @@ struct flags_parser {
         ignore_case = annot.ignore_case;
     }
 
+    consteval void do_pre_parsing(std::meta::info, const parsing_environment& env) noexcept {
+        ignore_case = env.all_ignore_case;
+    }
+    consteval void do_post_parsing(std::meta::info, const parsing_environment&) noexcept {}
+
     bool propagated = false;
     bool shadows_parent = false;
     bool ignore_case = false;
@@ -209,14 +232,14 @@ struct combined_argument_annotation_parser : Parsers... {
     using Parsers::do_parse...;
 
     consteval void parse(std::meta::info member) {
-        pre_parsing(member, env);
         using this_type = combined_argument_annotation_parser;
+        ((static_cast<Parsers*>(this)->do_pre_parsing(member, env)), ...);
         for (auto annot : annotations_of(member)) {
             (this->*extract<void(this_type::*)(std::meta::info, const parsing_environment&)>(
                 substitute(^^this_type::call_do_parse, { reflect_constant(annot) })
             ))(member, env);
         }
-        post_parsing(member, env);
+        ((static_cast<Parsers*>(this)->do_post_parsing(member, env)), ...);
     }
 
     parsing_environment env;
@@ -225,23 +248,6 @@ private:
     template<std::meta::info Annot>
     consteval void call_do_parse(std::meta::info member, const parsing_environment& env) {
         this->do_parse([:constant_of(Annot):], member, env);
-    }
-
-    consteval void pre_parsing(std::meta::info member, const parsing_environment& env) {
-        // assign default value based on type of member
-        auto type = type_of(member);
-        // TODO
-        // apply default settings from env
-        this->ignore_case = env.all_ignore_case;
-    }
-
-    consteval void post_parsing(std::meta::info member, const parsing_environment& env) {
-        // argument cannot be both positional and named
-        if (this->positional.has_value() && (!this->short_args.empty() || !this->long_args.empty())) {
-            throw std::meta::exception(
-                "argument cannot be both positional and named",
-                member);
-        }
     }
 };
 
