@@ -5,6 +5,7 @@ build/
 # Editors
 .vscode/
 .clangd
+clice.toml
 .idea/
 .vs/
 *.swp

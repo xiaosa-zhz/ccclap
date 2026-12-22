@@ -229,8 +229,6 @@ struct flags_parser {
 
 template<typename... Parsers>
 struct combined_argument_annotation_parser : Parsers... {
-    using Parsers::do_parse...;
-
     consteval void parse(std::meta::info member) {
         using this_type = combined_argument_annotation_parser;
         ((static_cast<Parsers*>(this)->do_pre_parsing(member, env)), ...);
@@ -245,6 +243,8 @@ struct combined_argument_annotation_parser : Parsers... {
     parsing_environment env;
 
 private:
+    using Parsers::do_parse...;
+
     template<std::meta::info Annot>
     consteval void call_do_parse(std::meta::info member, const parsing_environment& env) {
         this->do_parse([:constant_of(Annot):], member, env);

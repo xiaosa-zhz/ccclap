@@ -71,6 +71,12 @@ constexpr void append_separator(std::string& out, char separator, bool& first_wo
 	first_word = false;
 }
 
+constexpr bool sanity_check(std::string_view input) noexcept {
+	return std::ranges::find_if_not(input, [](char ch) {
+		return ascii::is_alphanumeric(ch) || details::is_separator(ch);
+	}) == input.end();
+}
+
 } // namespace clap::casecvt::details
 
 [[nodiscard]]
@@ -152,7 +158,13 @@ template<std::ranges::input_range Range>
 [[nodiscard]]
 constexpr auto convert(std::string_view input, style style) -> std::string
     pre (style != style::unspecified)
+	pre (details::sanity_check(input))
 {
+	if consteval {
+		if (!details::sanity_check(input)) {
+			throw std::meta::exception("input contains invalid characters", {});
+		}
+	}
     if (style == style::verbatim) {
         return std::string(input);
     }
