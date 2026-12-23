@@ -30,6 +30,20 @@ struct ignore_case_annot {
     bool ignore_case = true;
 };
 
+struct help_annot {
+    static constexpr char default_help[] = "No help text available yet.";
+    const char* help_text = default_help;
+
+    static consteval help_annot operator()(
+            std::string_view text,
+            std::source_location loc = std::source_location::current()) {
+        if (text.empty()) {
+            throw std::meta::exception("help text cannot be empty", ^^help_annot, loc);
+        }
+        return { .help_text = std::define_static_string(text) };
+    }
+};
+
 inline namespace argument_annotations {
 
 struct short_arg_annot {
@@ -207,20 +221,6 @@ struct env_default_annot {
     }
 };
 
-struct help_annot {
-    static constexpr char default_help[] = "No help text available yet.";
-    const char* help_text = default_help;
-
-    static consteval help_annot operator()(
-            std::string_view text,
-            std::source_location loc = std::source_location::current()) {
-        if (text.empty()) {
-            throw std::meta::exception("help text cannot be empty", ^^help_annot, loc);
-        }
-        return { .help_text = std::define_static_string(text) };
-    }
-};
-
 struct propagated_annot {};
 
 struct shadow_parent_annot {};
@@ -252,7 +252,7 @@ struct subcommand_name_annot {
                     name_info, loc);
             }
         }
-        return { .name = std::define_static_string(name), .command_name_style = style::verbatim };
+        return { .name = extract<const char*>(name_info), .command_name_style = style::verbatim };
     }
 
     static consteval subcommand_name_annot operator()(
@@ -321,7 +321,7 @@ inline constexpr annotations::positional_annot positional = {};
 inline constexpr annotations::named_arg_annot arg = {};
 
 // Specify the number of values an argument can take.
-inline constexpr annotations::arg_count_annot count{};
+inline constexpr annotations::arg_count_annot count = {};
 
 // Specify that the default value of an argument comes from an environment variable
 // if no value is provided in the command line.
@@ -333,26 +333,26 @@ inline constexpr annotations::arg_count_annot count{};
 // (e.g., 'fooBar' -> 'FOO_BAR').
 // You can also specify a custom environment variable name via `[[=env_default("FOO")]]`,
 // or choose a different naming style via `[[=env_default(style::snake)]]`.
-inline constexpr annotations::env_default_annot env{};
+inline constexpr annotations::env_default_annot env = {};
 
 // Generate help text for an argument.
 // Example: `[[=help("Name of the person to greet")]]`.
-inline constexpr annotations::help_annot help{};
+inline constexpr annotations::help_annot help = {};
 
 // Mark an argument to be propagated to subcommands, so that it can still be
 // parsed and used when parsing subcommands. If subcommand has an argument
 // with the same name, an error will be emitted unless the subcommand argument
 // is annotated with `[[=shadow_parent]]` to explicitly allow shadowing.
-inline constexpr annotations::propagated_annot propagated{};
+inline constexpr annotations::propagated_annot propagated = {};
 
 // Mark an argument can shadow argument with the same name in parent command.
-inline constexpr annotations::shadow_parent_annot shadow_parent{};
+inline constexpr annotations::shadow_parent_annot shadow_parent = {};
 
 // Mark an subcommand or argument whether to ignore case when parsing.
 // For example, with this annotation, an argument named 'foo' can be parsed from
 // '--foo', '--FOO', '--Foo', etc.
 // Or a subcommand named 'bar' can be parsed from 'bar', 'BAR', 'Bar', etc.
-inline constexpr annotations::ignore_case_annot ignore_case{};
+inline constexpr annotations::ignore_case_annot ignore_case = {};
 
 // If subcommand type is not annotated with this annotation, it behaves like
 // annotated with `[[=subcommand_name(style::unspecified)]]` by default, which means
@@ -364,12 +364,12 @@ inline constexpr annotations::ignore_case_annot ignore_case{};
 inline constexpr annotations::subcommand_name_annot subcommand = {};
 
 // Mandate that one of the subcommands must be provided.
-inline constexpr annotations::mandate_subcommand_annot mandate_subcommand{};
+inline constexpr annotations::mandate_subcommand_annot mandate_subcommand = {};
 
 // Makes program behave differently when called via different names (argv[0]).
 // Invocation like `cmd1 ...` is same as `prog cmd1 ...`.
 // Can only be applied to the root command, and it must have subcommands.
-inline constexpr annotations::multicall_annot multicall{};
+inline constexpr annotations::multicall_annot multicall = {};
 
 // Specify the naming style for arguments generated from member names.
 // By default, it is kebab-case (e.g., 'fooBar' -> '--foo-bar'),
@@ -384,7 +384,7 @@ inline constexpr annotations::arg_naming_style_annot arg_style = {};
 inline constexpr annotations::env_var_naming_style_annot env_var_style = {};
 
 // Mark a command to ignore case when parsing subcommand names and its arguments.
-inline constexpr annotations::all_ignore_case_annot all_ignore_case{};
+inline constexpr annotations::all_ignore_case_annot all_ignore_case = {};
 
 } // namespace clap
 

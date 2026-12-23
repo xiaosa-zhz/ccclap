@@ -19,12 +19,12 @@ public:
     constexpr cursor current() const noexcept { return current_; }
     constexpr token_view argv() const noexcept { return args_; }
 
-    constexpr cursor::difference_type absolute_position(cursor c) const noexcept { return c - current_; }
-    constexpr cursor::difference_type relative_position(cursor c) const noexcept { return c - args_.begin(); }
+    constexpr cursor::difference_type absolute_position(cursor c) const noexcept { return c - args_.begin(); }
+    constexpr cursor::difference_type relative_position(cursor c) const noexcept { return c - current_; }
 
     template<typename T, typename Self, typename Key>
         requires std::is_object_v<T>
-    constexpr std::optional<metax::like_t<T, Self>> query_global_state(Self& self, const Key& key) noexcept {
+    constexpr std::optional<metax::like_t<T, Self&>> query_global_state(Self& self, const Key& key) noexcept {
         auto& states = self.custom_global_states_;
         if (auto it = states.find(key); it != states.end()) {
             return util::any_cast<metax::like_t<T, Self&>>(it->second);
