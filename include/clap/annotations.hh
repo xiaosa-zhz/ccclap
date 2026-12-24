@@ -313,6 +313,11 @@ inline constexpr annotations::short_arg_annot short_arg = {};
 // Explicitly specified name will not be modified.
 inline constexpr annotations::long_arg_annot long_arg = {};
 
+// Mark as positional argument. Members not marked as any kind of argument
+// is positional by default, and its position is taken from the order of
+// declaration in the type. This annotation can be used to explicitly
+// set position of positional argument. All positional arguments should
+// be either positioned explicitly or rely on the default order.
 inline constexpr annotations::positional_annot positional = {};
 
 // Generate both short and long named arguments.

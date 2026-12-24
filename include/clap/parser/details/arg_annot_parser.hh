@@ -31,7 +31,15 @@ struct noop_parser {
 };
 
 struct arg_id_parser {
+    struct named_args {
+        std::vector<annotations::short_arg_annot> short_args;
+        std::vector<annotations::long_arg_annot> long_args;
+    };
+
+    std::variant<std::monostate, annotations::positional_annot, named_args> args;
+
     consteval void do_parse(annotations::long_arg_annot annot, std::meta::info member, const parsing_environment& env) {
+        auto& long_args = get_or_create_named(member).long_args;
         if (annot.from_member_name()) {
             // generete long name from member name
             std::string_view name = identifier_of(member);
@@ -68,6 +76,7 @@ struct arg_id_parser {
     }
 
     consteval void do_parse(annotations::short_arg_annot annot, std::meta::info member, const parsing_environment& env) {
+        auto& short_args = get_or_create_named(member).short_args;
         if (annot.from_member_name()) {
             // generete short name from member name
             std::string_view name = identifier_of(member);
@@ -88,11 +97,10 @@ struct arg_id_parser {
         if (auto res = short_exists.insert({ annot.short_name, annot }); res.second) {
             short_args.push_back(annot);
         } else {
-            auto it = res.first;
-            if ((*it).second != annot) {
+            if (const auto& prev = res.first->second; prev != annot) {
                 throw std::meta::exception(
                     std::format("conflicting short argument configuration for member '{}': '{}'",
-                        identifier_of(member), it->second.short_name),
+                        identifier_of(member), prev.short_name),
                     member);
             }
         }
@@ -103,8 +111,11 @@ struct arg_id_parser {
         do_parse(annot.short_arg, member, env);
     }
 
-    consteval void do_parse(annotations::positional_annot annot, std::meta::info member, const parsing_environment&) {
-        if (positional.has_value() && positional->pos != annot.pos) {
+    consteval void do_parse(annotations::positional_annot annot, std::meta::info member, const parsing_environment& env) {
+        auto& positional = get_or_create_positional(member);
+        if (annot.from_member_position()) return;
+
+        if (!positional.from_member_position() && positional.pos != annot.pos) {
             throw std::meta::exception(
                 std::format("multiple positional annotations with different config for member '{}'", identifier_of(member)),
                 member);
@@ -115,17 +126,57 @@ struct arg_id_parser {
     consteval void do_pre_parsing(std::meta::info, const parsing_environment&) noexcept {}
 
     consteval void do_post_parsing(std::meta::info member, const parsing_environment&) {
-        if (positional.has_value() && (!short_args.empty() || !long_args.empty())) {
+        if (std::holds_alternative<std::monostate>(args)) {
+            (void) get_or_create_positional(member);
+        }
+    }
+
+    consteval std::optional<const named_args&> get_named() const noexcept {
+        if (auto* named = std::get_if<named_args>(&args)) {
+            return *named;
+        }
+        return std::nullopt;
+    }
+
+    consteval std::optional<named_args> get_named() && noexcept {
+        if (auto* named = std::get_if<named_args>(&args)) {
+            return std::move(*named);
+        }
+        return std::nullopt;
+    }
+
+    consteval std::optional<annotations::positional_annot> get_positional() noexcept {
+        if (auto* positional = std::get_if<annotations::positional_annot>(&args)) {
+            return *positional;
+        }
+        return std::nullopt;
+    }
+
+private:
+    consteval named_args& get_or_create_named(std::meta::info member) {
+        if (auto* named = std::get_if<named_args>(&args)) {
+            return *named;
+        }
+        if (!std::holds_alternative<std::monostate>(args)) {
             throw std::meta::exception(
                 "argument cannot be both positional and named",
                 member);
         }
+        return args.emplace<named_args>();
     }
 
-    std::optional<annotations::positional_annot> positional;
-    std::vector<annotations::short_arg_annot> short_args;
-    std::vector<annotations::long_arg_annot> long_args;
-private:
+    consteval annotations::positional_annot& get_or_create_positional(std::meta::info member) { 
+        if (auto* positional = std::get_if<annotations::positional_annot>(&args)) {
+            return *positional;
+        }
+        if (!std::holds_alternative<std::monostate>(args)) {
+            throw std::meta::exception(
+                "argument cannot be both positional and named",
+                member);
+        }
+        return args.emplace<annotations::positional_annot>();
+    }
+
     std::flat_map<char, annotations::short_arg_annot> short_exists;
     std::flat_map<std::string_view, annotations::long_arg_annot> long_exists;
 };

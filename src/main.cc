@@ -94,25 +94,34 @@ struct test_command {
     [[=clap::arg, =clap::arg('C'), =clap::long_arg(clap::style::snake)]]
     [[=clap::help("Whether to copy files instead of creating hard links")]]
     bool copy_cat;
+
+    [[=clap::positional(42)]]
+    int pos = 0;
 };
 
 constexpr auto short_names = std::define_static_array([] consteval {
     clap::details::argument_annotation_parser parser;
     parser.parse(^^test_command::copy_cat);
-    return std::move(parser.short_args);
+    return std::move(parser).get_named().value().short_args;
 }());
 
 constexpr auto long_names = std::define_static_array([] consteval {
     clap::details::argument_annotation_parser parser;
     parser.env.default_arg_style.naming_style = clap::style::kebab;
     parser.parse(^^test_command::copy_cat);
-    return std::move(parser.long_args);
+    return std::move(parser).get_named().value().long_args;
 }());
 
 constexpr auto help_text = [] consteval {
     clap::details::argument_annotation_parser parser;
     parser.parse(^^test_command::copy_cat);
     return parser.help_text;
+}();
+
+constexpr auto pos = [] consteval {
+    clap::details::argument_annotation_parser parser;
+    parser.parse(^^test_command::pos);
+    return std::move(parser).get_positional().value().pos;
 }();
 
 void any_test() {
@@ -177,8 +186,9 @@ void any_test() {
 int main(int argc, char** argv) {
     parse(argc, argv);
     lut_test();
-    i18n::println("{}", short_names | std::views::transform(&clap::annotations::short_arg_annot::short_name));
-    i18n::println("{}", long_names | std::views::transform(&clap::annotations::long_arg_annot::long_name));
+    i18n::println("short: {}", short_names | std::views::transform(&clap::annotations::short_arg_annot::short_name));
+    i18n::println("long: {}", long_names | std::views::transform(&clap::annotations::long_arg_annot::long_name));
+    i18n::println("pos: {}", pos);
     i18n::println("{}", help_text);
     i18n::println("{}", display_string_of(^^clap::details::argument_annotation_parser));
     i18n::println("Hello, world from fmt + C++26!");
