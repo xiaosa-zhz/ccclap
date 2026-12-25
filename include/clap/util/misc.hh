@@ -22,10 +22,6 @@ struct pinned : moveonly {
     pinned& operator=(pinned&&) = delete;
 };
 
-struct rooted : pinned {
-    rooted() = delete;
-};
-
 template<typename T, typename F>
     requires std::is_invocable_r_v<T, F>
 struct lazy

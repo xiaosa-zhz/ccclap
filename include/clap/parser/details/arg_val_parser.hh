@@ -19,145 +19,152 @@ namespace clap::details {
 
 using cursor = parsing_context::cursor;
 
-template<typename T = void>
-struct parse_result {
-    T value;
-    cursor next;
-};
+template<typename Parser>
+concept arg_val_parser = std::is_object_v<typename Parser::value_type>
+    && std::constructible_from<Parser, typename Parser::value_type&>
+    && std::is_invocable_r_v<cursor, Parser&, parsing_context&>;
 
-template<>
-struct parse_result<void> {
-    cursor next;
-};
-
-template<typename Mapper>
-concept arg_val_mapper = requires (Mapper& p, parsing_context& ctx) {
-    requires metax::is_specialization_of(decay(^^decltype(p.parse(ctx))), ^^parse_result);
-    requires std::default_initializable<Mapper>;
-    requires std::convertible_to<decltype(p.parse(ctx).value), typename Mapper::value_type>;
-};
-
-template<typename Reducer>
-concept arg_val_reducer = requires (Reducer& a, parsing_context& ctx) {
-    requires std::constructible_from<Reducer, typename Reducer::value_type&>;
-    requires std::same_as<std::decay_t<decltype(a.parse(ctx))>, parse_result<void>>;
-};
-
-template<typename Op, typename T>
-parse_result<> unwrap(parse_result<T> result, Op&& op) {
-    std::forward<Op>(op)(std::move(result.value));
-    return parse_result<>{ .next = result.next };
-}
-
-template<std::integral T>
-class integral_mapper
+template<typename T, typename OccuranceAction>
+    requires std::is_invocable_r_v<std::size_t, OccuranceAction&, T&, token_view>
+class unbounded_occurance_parser : util::pinned
 {
+    using action_type = OccuranceAction;
 public:
     using value_type = T;
+    unbounded_occurance_parser() = delete;
 
-    constexpr parse_result<T> parse(parsing_context& ctx) {
-        parse_result<T> res{};
-        cursor cur = ctx.current();
-        const auto raw = cur->text;
-        const auto begin = raw.data();
-        const auto end = begin + raw.size();
-        auto [ptr, ec] = std::from_chars(begin, end, res.value, base);
-        if (ec != std::errc{}) {
-            throw std::system_error(std::make_error_code(ec));
-        }
-        if (ptr != end) {
-            throw std::system_error(std::make_error_code(std::errc::invalid_argument));
-        }
-        res.next = ++cur;
-        return res;
-    }
+    constexpr unbounded_occurance_parser(value_type& v)
+        noexcept(std::is_nothrow_default_constructible_v<action_type>)
+        : val(std::addressof(v))
+    {}
 
-    constexpr void set_base(int b) noexcept { base = b; }
-
-private:
-    int base = 10;
-};
-
-template<std::floating_point T>
-class floating_point_mapper
-{
-public:
-    using value_type = T;
-
-    constexpr parse_result<T> parse(parsing_context& ctx) {
-        parse_result<T> res{};
-        cursor cur = ctx.current();
-        const auto raw = cur->text;
-        const auto begin = raw.data();
-        const auto end = begin + raw.size();
-        auto [ptr, ec] = std::from_chars(begin, end, res.value);
-        if (ec != std::errc{}) {
-            throw std::system_error(std::make_error_code(ec));
-        }
-        if (ptr != end) {
-            throw std::system_error(std::make_error_code(std::errc::invalid_argument));
-        }
-        res.next = ++cur;
-        return res;
-    }
-
-    constexpr void set_format(std::chars_format fmt) noexcept { format = fmt; }
-
-private:
-    std::chars_format format = std::chars_format::general;
-};
-
-template<typename Mapper, typename ValueType = typename Mapper::value_type>
-class assign_reducer : util::rooted
-{
-public:
-    using mapper_type = Mapper;
-    using mapper_value_type = mapper_type::value_type;
-    using value_type = ValueType;
-
-    static_assert(std::convertible_to<mapper_value_type, value_type>);
-
-    explicit assign_reducer(value_type& value) : value(value) {}
-
-    parse_result<> parse(parsing_context& ctx) {
-        return unwrap(mapper.parse(ctx), [this](mapper_value_type&& v) {
-            value = std::move(v);
-        });
+    constexpr cursor operator()(parsing_context& ctx) {
+        auto cur = ctx.current();
+        return cur;
     }
 
 private:
-    value_type& value;
-    mapper_type mapper;
+    T* val;
+    std::size_t occurance_index = 0;
+    std::size_t token_already_taken = 0;
+    [[no_unique_address]] action_type action = {};
 };
 
-template<typename Mapper, typename Container>
-class append_reducer : util::rooted
-{
-public:
-    using mapper_type = Mapper;
-    using mapper_value_type = mapper_type::value_type;
-    using value_type = Container;
+// template<typename Op, typename T>
+// parse_result<> unwrap(parse_result<T> result, Op&& op) {
+//     std::forward<Op>(op)(std::move(result.value));
+//     return parse_result<>{ .next = result.next };
+// }
 
-    static_assert(requires (value_type& c, mapper_value_type&& v) { c.push_back(std::move(v)); });
+// template<std::integral T>
+// class integral_mapper
+// {
+// public:
+//     using value_type = T;
 
-    explicit append_reducer(value_type& value) : value(value) {}
+//     constexpr parse_result<T> parse(parsing_context& ctx) {
+//         parse_result<T> res{};
+//         cursor cur = ctx.current();
+//         const auto raw = cur->text;
+//         const auto begin = raw.data();
+//         const auto end = begin + raw.size();
+//         auto [ptr, ec] = std::from_chars(begin, end, res.value, base);
+//         if (ec != std::errc{}) {
+//             throw std::system_error(std::make_error_code(ec));
+//         }
+//         if (ptr != end) {
+//             throw std::system_error(std::make_error_code(std::errc::invalid_argument));
+//         }
+//         res.next = ++cur;
+//         return res;
+//     }
 
-    parse_result<> parse(parsing_context& ctx) {
-        if (value.size() >= max_size) {
-            throw std::system_error(std::make_error_code(std::errc::argument_list_too_long));
-        }
-        return unwrap(mapper.parse(ctx), [this](mapper_value_type&& v) {
-            value.push_back(std::move(v));
-        });
-    }
+//     constexpr void set_base(int b) noexcept { base = b; }
 
-private:
-    using size_type = value_type::size_type;
+// private:
+//     int base = 10;
+// };
 
-    value_type& value;
-    mapper_type mapper;
-    size_type max_size = std::numeric_limits<size_type>::max();
-};
+// template<std::floating_point T>
+// class floating_point_mapper
+// {
+// public:
+//     using value_type = T;
+
+//     constexpr parse_result<T> parse(parsing_context& ctx) {
+//         parse_result<T> res{};
+//         cursor cur = ctx.current();
+//         const auto raw = cur->text;
+//         const auto begin = raw.data();
+//         const auto end = begin + raw.size();
+//         auto [ptr, ec] = std::from_chars(begin, end, res.value);
+//         if (ec != std::errc{}) {
+//             throw std::system_error(std::make_error_code(ec));
+//         }
+//         if (ptr != end) {
+//             throw std::system_error(std::make_error_code(std::errc::invalid_argument));
+//         }
+//         res.next = ++cur;
+//         return res;
+//     }
+
+//     constexpr void set_format(std::chars_format fmt) noexcept { format = fmt; }
+
+// private:
+//     std::chars_format format = std::chars_format::general;
+// };
+
+// template<typename Mapper, typename ValueType = typename Mapper::value_type>
+// class assign_reducer : util::rooted
+// {
+// public:
+//     using mapper_type = Mapper;
+//     using mapper_value_type = mapper_type::value_type;
+//     using value_type = ValueType;
+
+//     static_assert(std::convertible_to<mapper_value_type, value_type>);
+
+//     explicit assign_reducer(value_type& value) : value(value) {}
+
+//     parse_result<> parse(parsing_context& ctx) {
+//         return unwrap(mapper.parse(ctx), [this](mapper_value_type&& v) {
+//             value = std::move(v);
+//         });
+//     }
+
+// private:
+//     value_type& value;
+//     mapper_type mapper;
+// };
+
+// template<typename Mapper, typename Container>
+// class append_reducer : util::rooted
+// {
+// public:
+//     using mapper_type = Mapper;
+//     using mapper_value_type = mapper_type::value_type;
+//     using value_type = Container;
+
+//     static_assert(requires (value_type& c, mapper_value_type&& v) { c.push_back(std::move(v)); });
+
+//     explicit append_reducer(value_type& value) : value(value) {}
+
+//     parse_result<> parse(parsing_context& ctx) {
+//         if (value.size() >= max_size) {
+//             throw std::system_error(std::make_error_code(std::errc::argument_list_too_long));
+//         }
+//         return unwrap(mapper.parse(ctx), [this](mapper_value_type&& v) {
+//             value.push_back(std::move(v));
+//         });
+//     }
+
+// private:
+//     using size_type = value_type::size_type;
+
+//     value_type& value;
+//     mapper_type mapper;
+//     size_type max_size = std::numeric_limits<size_type>::max();
+// };
 
 // template<typename Mapper, typename Reducer>
 // class arg_val_parser
